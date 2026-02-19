@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>IDLE THREAT — Prototype</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace; -webkit-tap-highlight-color: transparent; }
+
+  #start-screen {
+    position: fixed; inset: 0; background: #000;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    z-index: 20; color: #fff; gap: 12px; cursor: pointer;
+  }
+  #start-screen.hidden { display: none; }
+  #start-screen h1 { font-size: 11px; letter-spacing: 8px; text-transform: uppercase; color: #666; }
+  #start-screen .title { font-size: 52px; font-weight: 200; letter-spacing: -1px; }
+  #start-screen .prompt { font-size: 12px; color: #333; margin-top: 24px; letter-spacing: 2px; }
+
+  #game-container {
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    position: relative;
+  }
+
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 16px 20px; z-index: 5;
+  }
+  #hud .stat-label { font-size: 9px; letter-spacing: 3px; color: #444; text-transform: uppercase; }
+  #hud .stat-value { font-size: 22px; font-weight: bold; margin-top: 2px; }
+  #hud .left .stat-value { color: #78FFB4; }
+  #hud .center { text-align: center; }
+  #hud .center .stat-value { color: #fff; font-size: 16px; }
+  #hud .right { text-align: right; }
+  #hud .right .stat-value { color: #ff4444; font-size: 18px; }
+
+  #grid-wrap {
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #grid {
+    display: grid;
+    gap: 4px;
+    padding: 12px;
+    touch-action: none;
+  }
+  .cell {
+    width: 100%; aspect-ratio: 1;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 0.15s, box-shadow 0.15s;
+    position: relative;
+    overflow: hidden;
+  }
+  .cell.dead {
+    background: #0a0a0a !important;
+    box-shadow: none !important;
+    cursor: default;
+    pointer-events: none;
+  }
+  .cell .ripple {
+    position: absolute; border-radius: 50%;
+    background: rgba(120,255,180,0.5);
+    transform: scale(0); opacity: 1;
+    animation: ripple-out 0.5s ease-out forwards;
+    pointer-events: none;
+  }
+  @keyframes ripple-out {
+    to { transform: scale(3); opacity: 0; }
+  }
+
+  .cell .crack {
+    position: absolute; inset: 0;
+    background: linear-gradient(135deg, transparent 40%, rgba(255,60,60,0.15) 50%, transparent 60%);
+    opacity: 0; transition: opacity 0.5s;
+    pointer-events: none;
+  }
+
+  #activate-btn {
+    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    padding: 14px 36px; background: transparent;
+    border: 1px solid #222; color: #333;
+    font-family: inherit; font-size: 11px;
+    letter-spacing: 4px; text-transform: uppercase;
+    cursor: pointer; z-index: 10;
+    transition: all 0.4s;
+    opacity: 0; pointer-events: none;
+  }
+  #activate-btn.revealed {
+    opacity: 1; pointer-events: auto;
+    border-color: #78FFB4; color: #78FFB4;
+    animation: pulse-border 2s infinite;
+  }
+
+  @keyframes pulse-border {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(120,255,180,0); }
+    50% { box-shadow: 0 0 24px 4px rgba(120,255,180,0.12); }
+  }
+
+  #result-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.92);
+    flex-direction: column; align-items: center; justify-content: center;
+    z-index: 30; color: #fff; gap: 12px;
+  }
+  #result-overlay.visible { display: flex; }
+  #result-overlay .big { font-size: 36px; font-weight: 200; }
+  #result-overlay .big em { font-style: normal; color: #78FFB4; }
+  #result-overlay .small { font-size: 12px; color: #555; max-width: 360px; text-align: center; line-height: 1.6; margin-top: 8px; }
+  #result-overlay button {
+    margin-top: 24px; padding: 12px 32px;
+    background: transparent; border: 1px solid #333;
+    color: #888; font-family: inherit; font-size: 12px;
+    letter-spacing: 3px; text-transform: uppercase;
+    cursor: pointer; transition: all 0.2s;
+  }
+  #result-overlay button:hover { border-color: #fff; color: #fff; }
+</style>
+</head>
+<body>
+
+<div id="start-screen">
+  <h1>Legend presents</h1>
+  <div class="title">Idle Threat</div>
+  <div class="prompt">TAP ANYWHERE TO START</div>
+</div>
+
+<div id="game-container">
+  <div id="hud">
+    <div class="left">
+      <div class="stat-label">Alive</div>
+      <div class="stat-value" id="alive-count">$100</div>
+    </div>
+    <div class="center">
+      <div class="stat-label">Time</div>
+      <div class="stat-value" id="time-display">0:00</div>
+    </div>
+    <div class="right">
+      <div class="stat-label">Lost to Inflation</div>
+      <div class="stat-value" id="dead-count">$0</div>
+    </div>
+  </div>
+  <div id="grid-wrap">
+    <div id="grid"></div>
+  </div>
+  <button id="activate-btn">Activate All</button>
+</div>
+
+<div id="result-overlay">
+  <div style="font-size:10px; letter-spacing:5px; color:#555; text-transform:uppercase;">You kept your money alive for</div>
+  <div class="big"><em id="result-time">0</em> seconds</div>
+  <div style="font-size:10px; letter-spacing:5px; color:#555; text-transform:uppercase; margin-top:16px;">Inflation destroyed</div>
+  <div class="big"><em id="result-dead" style="color:#ff4444;">$0</em> of $100</div>
+  <div class="small">At 2.4% inflation, your savings lose purchasing power every second they sit idle. On Legend, your money earns 6.5% — it grows faster than it decays.</div>
+  <button id="result-retry">Try Again</button>
+</div>
+
+<script>
+const GRID_SIZE = 10;
+const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;
+
+const grid = document.getElementById('grid');
+const aliveEl = document.getElementById('alive-count');
+const deadEl = document.getElementById('dead-count');
+const timeEl = document.getElementById('time-display');
+const activateBtn = document.getElementById('activate-btn');
+const startScreen = document.getElementById('start-screen');
+const resultOverlay = document.getElementById('result-overlay');
+
+let cells = [];
+let cellStates = [];
+let gameRunning = false;
+let automated = false;
+let startTime = 0;
+let deadCount = 0;
+let revealBtnAt = 20;
+let btnRevealed = false;
+let comboCount = 0;
+let lastTapTime = 0;
+
+function hsl(h, s, l) { return `hsl(${h}, ${s}%, ${l}%)`; }
+
+function getCellColor(health) {
+  if (health <= 0) return { bg: '#0a0a0a', shadow: 'none', crackOpacity: 1 };
+  if (health < 0.25) {
+    const l = 6 + health * 20;
+    return {
+      bg: hsl(0, 30, l),
+      shadow: `0 0 ${4 * (1 - health)}px rgba(255,60,60,${0.2 * (1 - health)})`,
+      crackOpacity: 1 - health * 4
+    };
+  }
+  if (health < 0.5) {
+    const t = (health - 0.25) / 0.25;
+    const h2 = t * 45;
+    const s = 40 + t * 20;
+    const l = 12 + t * 10;
+    return { bg: hsl(h2, s, l), shadow: 'none', crackOpacity: 0 };
+  }
+  const t = (health - 0.5) / 0.5;
+  const h2 = 45 + t * 100;
+  const s = 55 + t * 25;
+  const l = 18 + t * 30;
+  const glow = health > 0.8 ? `0 0 ${10 * (health - 0.8) * 5}px rgba(120,255,180,${(health - 0.8) * 1.2})` : 'none';
+  return { bg: hsl(h2, s, l), shadow: glow, crackOpacity: 0 };
+}
+
+function initGrid() {
+  grid.innerHTML = '';
+  cells = [];
+  cellStates = [];
+  deadCount = 0;
+  automated = false;
+  btnRevealed = false;
+  comboCount = 0;
+  activateBtn.classList.remove('revealed');
+  activateBtn.style.opacity = '0';
+  activateBtn.style.pointerEvents = 'none';
+
+  const cellSize = Math.min(
+    (window.innerWidth - 40) / GRID_SIZE,
+    (window.innerHeight - 180) / GRID_SIZE,
+    44
+  );
+  grid.style.gridTemplateColumns = `repeat(${GRID_SIZE}, ${cellSize}px)`;
+
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    cell.dataset.idx = i;
+
+    const crack = document.createElement('div');
+    crack.className = 'crack';
+    cell.appendChild(crack);
+
+    cell.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (!gameRunning || automated) return;
+      reviveCell(i, e);
+    });
+
+    grid.appendChild(cell);
+    cells.push(cell);
+    cellStates.push({
+      health: 1,
+      decayRate: 0.0008 + Math.random() * 0.0012,
+      dead: false,
+      lastRevive: 0,
+    });
+  }
+}
+
+function reviveCell(idx, e) {
+  const s = cellStates[idx];
+  if (s.dead) return;
+
+  const now = Date.now();
+  if (now - lastTapTime < 300) comboCount++;
+  else comboCount = 1;
+  lastTapTime = now;
+
+  const boost = Math.min(0.8, 0.35 + comboCount * 0.03);
+  s.health = Math.min(1, s.health + boost);
+  s.lastRevive = now;
+
+  const cell = cells[idx];
+  cell.style.transform = 'scale(0.85)';
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      cell.style.transform = 'scale(1.06)';
+      setTimeout(() => { cell.style.transform = ''; }, 120);
+    });
+  });
+
+  const ripple = document.createElement('div');
+  ripple.className = 'ripple';
+  const size = cell.offsetWidth * 0.6;
+  ripple.style.width = ripple.style.height = size + 'px';
+  ripple.style.left = '20%';
+  ripple.style.top = '20%';
+  cell.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 500);
+
+  const neighbors = getNeighbors(idx);
+  neighbors.forEach(ni => {
+    const ns = cellStates[ni];
+    if (!ns.dead) {
+      ns.health = Math.min(1, ns.health + 0.08);
+    }
+  });
+}
+
+function getNeighbors(idx) {
+  const row = Math.floor(idx / GRID_SIZE);
+  const col = idx % GRID_SIZE;
+  const n = [];
+  if (row > 0) n.push(idx - GRID_SIZE);
+  if (row < GRID_SIZE - 1) n.push(idx + GRID_SIZE);
+  if (col > 0) n.push(idx - 1);
+  if (col < GRID_SIZE - 1) n.push(idx + 1);
+  return n;
+}
+
+function updateCells(elapsed) {
+  const speedup = 1 + elapsed * 0.004;
+  let alive = 0;
+
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    const s = cellStates[i];
+    if (s.dead) continue;
+
+    if (automated) {
+      s.health = Math.min(1, s.health + 0.015);
+    } else {
+      s.health -= s.decayRate * speedup;
+    }
+
+    if (s.health <= 0 && !automated) {
+      s.health = 0;
+      s.dead = true;
+      deadCount++;
+      cells[i].classList.add('dead');
+      cells[i].querySelector('.crack').style.opacity = '0';
+
+      const neighbors = getNeighbors(i);
+      neighbors.forEach(ni => {
+        const ns = cellStates[ni];
+        if (!ns.dead) {
+          ns.decayRate *= 1.08;
+        }
+      });
+    } else {
+      alive++;
+      const { bg, shadow, crackOpacity } = getCellColor(Math.max(0, s.health));
+      cells[i].style.backgroundColor = bg;
+      cells[i].style.boxShadow = shadow;
+      cells[i].querySelector('.crack').style.opacity = crackOpacity;
+    }
+  }
+
+  aliveEl.textContent = '$' + alive;
+  deadEl.textContent = '$' + deadCount;
+
+  if (deadCount >= TOTAL_CELLS && !automated) {
+    endGame();
+  }
+}
+
+function endGame() {
+  gameRunning = false;
+  const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+  document.getElementById('result-time').textContent = elapsed;
+  document.getElementById('result-dead').textContent = '$' + deadCount;
+  resultOverlay.classList.add('visible');
+}
+
+function formatTime(ms) {
+  const sec = Math.floor(ms / 1000);
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function gameLoop() {
+  if (!gameRunning && !automated) { requestAnimationFrame(gameLoop); return; }
+
+  const elapsed = (Date.now() - startTime) / 1000;
+  timeEl.textContent = formatTime(Date.now() - startTime);
+
+  if (!btnRevealed && elapsed > revealBtnAt) {
+    btnRevealed = true;
+    activateBtn.classList.add('revealed');
+  }
+
+  updateCells(elapsed);
+  requestAnimationFrame(gameLoop);
+}
+
+startScreen.addEventListener('click', () => {
+  startScreen.classList.add('hidden');
+  initGrid();
+  gameRunning = true;
+  startTime = Date.now();
+});
+
+activateBtn.addEventListener('click', () => {
+  if (!gameRunning) return;
+  automated = true;
+  activateBtn.style.display = 'none';
+
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    const s = cellStates[i];
+    if (!s.dead) {
+      setTimeout(() => {
+        s.health = 1;
+        cells[i].classList.remove('dead');
+      }, i * 20);
+    }
+  }
+});
+
+document.getElementById('result-retry').addEventListener('click', () => {
+  resultOverlay.classList.remove('visible');
+  initGrid();
+  gameRunning = true;
+  startTime = Date.now();
+});
+
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
